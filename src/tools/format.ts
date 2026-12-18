@@ -9,10 +9,11 @@ export interface TextContent {
   text: string;
 }
 
-export interface ToolResult {
+// A type alias, not an interface: the MCP SDK needs an implicit index signature on the callback result.
+export type ToolResult = {
   content: TextContent[];
   isError?: boolean;
-}
+};
 
 /** Freshness of the data behind one response. */
 export interface DataStamp {

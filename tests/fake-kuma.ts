@@ -29,6 +29,8 @@ export type RawBeat = { status: number; time: string; important?: number | boole
 export interface FakeKumaOptions {
   username?: string;
   password?: string;
+  /** JWT returned by a successful login. Random per login when unset; tests that look for leaks pass a known value. */
+  jwt?: string;
 }
 
 export class FakeKuma {
@@ -53,6 +55,7 @@ export class FakeKuma {
   private uptime24 = new Map<number, number>();
   private pings = new Map<number, number | null>();
   private validTokens = new Set<string>();
+  private readonly fixedJwt?: string;
   private authenticated = new WeakSet<Socket>();
   private sockets = new Set<Socket>();
   private port = 0;
@@ -62,6 +65,7 @@ export class FakeKuma {
   constructor(options: FakeKumaOptions = {}) {
     this.username = options.username ?? 'admin';
     this.password = options.password ?? 'test-password';
+    this.fixedJwt = options.jwt;
   }
 
   /** Base URL of the fake, e.g. http://127.0.0.1:41234. Stable across restart(). */
@@ -180,7 +184,7 @@ export class FakeKuma {
         reply({ ok: false, msg: 'authIncorrectCreds', msgi18n: true });
         return;
       }
-      const token = `jwt-${randomUUID()}`;
+      const token = this.fixedJwt ?? `jwt-${randomUUID()}`;
       this.validTokens.add(token);
       this.afterLogin(socket);
       reply({ ok: true, token });
