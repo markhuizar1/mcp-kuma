@@ -1,0 +1,48 @@
+{
+  "name": "mcp-kuma",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Read-only MCP Server for Uptime Kuma - current monitor status for Claude via Model Context Protocol",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "mcp-kuma": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "start:http": "MCP_MODE=http node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "dev:http": "MCP_MODE=http tsx src/index.ts",
+    "lint": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "clean": "rm -rf dist",
+    "prepublishOnly": "npm run build"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "mcp",
+    "uptime-kuma",
+    "model-context-protocol",
+    "monitoring"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/markhuizar1/mcp-kuma.git"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3",
+    "vitest": "^4.0.18"
+  },
+  "dependencies": {}
+}
