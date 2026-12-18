@@ -15,6 +15,11 @@ const STATUS_NAMES: Record<HeartbeatStatus, MonitorStatus> = {
   3: 'mantenimiento',
 };
 
+/** Normalized name of a heartbeat status, as the tools report it. */
+export function statusName(status: HeartbeatStatus): MonitorStatus {
+  return STATUS_NAMES[status];
+}
+
 export interface MonitorView extends Monitor {
   status: MonitorStatus;
   lastHeartbeat?: Heartbeat;

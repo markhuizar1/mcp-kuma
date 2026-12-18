@@ -52,10 +52,11 @@ export function parseKumaTime(raw: string): KumaTime | null {
     return null;
   }
 
-  return { iso: date.toISOString(), local: formatLocal(date) };
+  return { iso: date.toISOString(), local: formatLocalTime(date) };
 }
 
-function formatLocal(date: Date): string {
+/** "dd/mm/yyyy hh:mm:ss" in LOCAL_TIME_ZONE for any instant. */
+export function formatLocalTime(date: Date): string {
   const parts = Object.fromEntries(localFormatter.formatToParts(date).map((part) => [part.type, part.value]));
   return `${parts.day}/${parts.month}/${parts.year} ${parts.hour}:${parts.minute}:${parts.second}`;
 }
