@@ -7,6 +7,9 @@ import { describe, expect, it } from 'vitest';
  * Static guard over src/. The only code allowed to talk to Socket.IO's write path is the body of
  * emitRead in src/kuma/client.ts, and the only file allowed to open a socket is that same client.
  * Anything else that matches a rule below fails this test and must go through review.
+ *
+ * Express responses (`res.send`) are not Socket.IO writes: the send rule ignores a receiver named `res`,
+ * so the HTTP layer can use Express normally while `socket.send` stays forbidden.
  */
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
@@ -24,14 +27,16 @@ interface Rule {
   name: string;
   pattern: RegExp;
   placement: Placement;
+  /** Lines matching this are ignored outside client.ts only (Express responses in the HTTP layer). */
+  outsideClientExempt?: RegExp;
 }
 
 const RULES: Rule[] = [
   { name: 'emit', pattern: /\.emit(?:WithAck)?\s*\(/, placement: 'emitRead' },
   { name: 'timeout', pattern: /\.timeout\s*\(/, placement: 'emitRead' },
-  { name: 'send', pattern: /\.send\s*\(/, placement: 'nowhere' },
-  { name: 'volatile', pattern: /\.volatile\b/, placement: 'nowhere' },
-  { name: 'compress', pattern: /\.compress\s*\(/, placement: 'nowhere' },
+  { name: 'send', pattern: /\.send\s*\(/, placement: 'emitRead', outsideClientExempt: /\bres\b.*\.send\s*\(/ },
+  { name: 'volatile', pattern: /\.volatile\b/, placement: 'emitRead' },
+  { name: 'compress', pattern: /\.compress\s*\(/, placement: 'emitRead' },
   { name: 'io', pattern: /(?<![\w.$])io\s*\(/, placement: 'client' },
   { name: 'socket.io-client', pattern: /socket\.io-client/, placement: 'client' },
 ];
@@ -74,6 +79,7 @@ function findingsIn(file: string, text: string, emitRead: Range | null): Finding
       if (!rule.pattern.test(line)) return;
       const lineNo = index + 1;
       const inClient = file === CLIENT_REL;
+      if (!inClient && rule.outsideClientExempt?.test(line)) return;
       const inEmitRead = inClient && emitRead !== null && lineNo >= emitRead.start && lineNo <= emitRead.end;
       const allowed =
         rule.placement === 'emitRead' ? inEmitRead : rule.placement === 'client' ? inClient : false;
@@ -107,7 +113,7 @@ describe('read-only static guard', () => {
     expect(emits[0].allowed).toBe(true);
   });
 
-  it('src/ has no send, volatile or compress calls, and no socket call outside the emitRead and client placements', () => {
+  it('src/ has no socket write call (emit, send, volatile, compress, timeout) outside emitRead', () => {
     const violations = srcFindings()
       .filter((finding) => !finding.allowed)
       .map((finding) => `${finding.file}:${finding.line} ${finding.rule}`);
@@ -139,6 +145,17 @@ describe('read-only static guard', () => {
     expect(violationsIn('tools/leak.ts', "socket.send('editMonitor', {});")).toEqual(['send']);
     expect(violationsIn('tools/leak.ts', "socket.volatile.emit('add', {});")).toEqual(['emit', 'volatile']);
     expect(violationsIn('tools/leak.ts', "socket.compress(false).emit('x');")).toEqual(['emit', 'compress']);
+    expect(violationsIn('tools/leak.ts', "client.send('x');")).toEqual(['send']);
+  });
+
+  it('allows Express responses (res.send) outside the client', () => {
+    expect(violationsIn('http-server.ts', "res.status(401).send('Unauthorized');")).toEqual([]);
+    expect(violationsIn('http-server.ts', 'res.json({ ok: true });')).toEqual([]);
+  });
+
+  it('still refuses res.send inside client.ts outside emitRead', () => {
+    const text = 'export class X {\n  fire() {\n    res.send("x");\n  }\n}\n';
+    expect(violationsIn(CLIENT_REL, text, { start: 10, end: 20 })).toEqual(['send']);
   });
 
   it('detects a Socket.IO client created or imported outside client.ts', () => {
