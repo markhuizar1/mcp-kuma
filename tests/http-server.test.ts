@@ -102,6 +102,22 @@ describe('Bearer token on /mcp', () => {
   });
 });
 
+describe('errors do not leak stack traces', () => {
+  it('a malformed JSON body answers 400 with a JSON error, not an HTML stack trace', async () => {
+    const { base } = await boot();
+    const res = await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { ...MCP_HEADERS, Authorization: `Bearer ${AUTH}` },
+      body: '{not json',
+    });
+    expect(res.status).toBe(400);
+    expect(res.headers.get('content-type')).toMatch(/application\/json/);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({ error: 'Bad request' });
+    expect(text).not.toMatch(/at |<html|SyntaxError/);
+  });
+});
+
 describe('GET /health', () => {
   it('answers 200 without a token, with only status, kuma and lastDataAgeSeconds', async () => {
     const { base, source } = await boot();

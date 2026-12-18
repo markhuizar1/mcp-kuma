@@ -190,6 +190,17 @@ export function createHttpApp(options: HttpOptions): HttpApp {
     res.status(200).json({ ok: true });
   });
 
+  // Replaces Express's default handler, which answers HTML with the stack trace and prints it to the console.
+  app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const status = (error as { status?: unknown } | null)?.status;
+    if (typeof status === 'number' && status >= 400 && status < 500) {
+      res.status(status).json({ error: 'Bad request' });
+      return;
+    }
+    logger.error('unhandled request error', error);
+    if (!res.headersSent) res.status(500).json({ error: 'Internal server error' });
+  });
+
   const sweeper = setInterval(() => {
     const now = Date.now();
     for (const [id, session] of sessions) {
