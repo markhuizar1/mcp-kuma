@@ -123,15 +123,24 @@ export function parseHeartbeats(raw: unknown[], fallbackMonitorId?: number): { b
 export type LoginResult =
   | { kind: 'ok'; token: string }
   | { kind: 'tokenRequired' }
-  | { kind: 'rejected'; msg?: string };
+  | { kind: 'rate_limited' }
+  | { kind: 'rejected' };
 
-/** Response of the login event: {ok, token}, {tokenRequired: true} for 2FA, or {ok: false, msg}. */
+/** Text of Kuma's login rate limiter, compared in lower case. The message itself is never kept. */
+const RATE_LIMIT_MARK = 'too frequently';
+
+/**
+ * Response of the login event: {ok, token}, {tokenRequired: true} for 2FA, or {ok: false, msg}.
+ * A refusal whose message is Kuma's rate-limit text is rate_limited; any other refusal is rejected.
+ * The msg text is deliberately not returned, so it cannot reach the logs or lastError.
+ */
 export function parseLoginResponse(raw: unknown): LoginResult {
   if (raw === null || typeof raw !== 'object') return { kind: 'rejected' };
   const value = raw as Record<string, unknown>;
   if (value.tokenRequired === true) return { kind: 'tokenRequired' };
   if (value.ok === true && typeof value.token === 'string') return { kind: 'ok', token: value.token };
-  return { kind: 'rejected', msg: typeof value.msg === 'string' ? value.msg : undefined };
+  if (typeof value.msg === 'string' && value.msg.toLowerCase().includes(RATE_LIMIT_MARK)) return { kind: 'rate_limited' };
+  return { kind: 'rejected' };
 }
 
 export type UptimePeriod = 24 | 720 | '1y';

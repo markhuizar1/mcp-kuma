@@ -24,12 +24,20 @@ export function isReadEvent(event: string): event is ReadEvent {
   return (READ_EVENTS as readonly string[]).includes(event);
 }
 
-export type LoginState = 'idle' | 'logging_in' | 'logged_in' | 'login_rejected' | 'twofa_required' | 'login_error';
+export type LoginState =
+  | 'idle'
+  | 'logging_in'
+  | 'logged_in'
+  | 'login_rejected'
+  | 'login_rate_limited'
+  | 'twofa_required'
+  | 'login_error';
 
 /** Short codes only: no Kuma message text, no credentials, no tokens. */
 export type ConnectionErrorCode =
   | 'connect_error'
   | 'login_rejected'
+  | 'login_rate_limited'
   | 'twofa_required'
   | 'read_timeout'
   | 'not_connected'
@@ -58,6 +66,10 @@ export interface KumaClientOptions {
   reconnectMaxMs?: number;
   /** If Kuma does not send loginRequired after connecting, login starts after this delay (default 2 s). */
   loginRequiredWaitMs?: number;
+  /** First login retry after a refusal or error (default 30 s); each further failure doubles it up to loginRetryMaxMs. */
+  loginRetryBaseMs?: number;
+  /** Longest wait between login attempts (default 10 min). Also the wait after a 2FA request. */
+  loginRetryMaxMs?: number;
 }
 
 export interface ConnectionStatus {
@@ -76,6 +88,8 @@ const DEFAULTS = {
   reconnectMinMs: 1_000,
   reconnectMaxMs: 60_000,
   loginRequiredWaitMs: 2_000,
+  loginRetryBaseMs: 30_000,
+  loginRetryMaxMs: 600_000,
 };
 
 /**
@@ -91,6 +105,9 @@ export class KumaClient {
   private authInFlight?: Promise<void>;
   private authConnection = -1;
   private fallbackTimer?: ReturnType<typeof setTimeout>;
+  private retryTimer?: ReturnType<typeof setTimeout>;
+  /** Refused or failed login attempts in a row; reset on success. Sets the length of the next retry wait. */
+  private failedLogins = 0;
   private connectionId = 0;
   private hasConnected = false;
   private isConnected = false;
@@ -142,7 +159,7 @@ export class KumaClient {
 
   stop(): void {
     this.connectionId += 1;
-    this.clearFallback();
+    this.clearTimers();
     const socket = this.socket;
     this.socket = undefined;
     if (socket) {
@@ -210,7 +227,7 @@ export class KumaClient {
     socket.on('disconnect', (reason: string) => {
       this.connectionId += 1;
       this.isConnected = false;
-      this.clearFallback();
+      this.clearTimers();
       this.currentLoginState = 'idle';
       logger.warn('kuma disconnected', { reason });
     });
@@ -221,13 +238,13 @@ export class KumaClient {
     });
 
     socket.on('loginRequired', () => {
-      this.clearFallback();
+      this.clearTimers();
       void this.authenticate();
     });
 
     // Kuma with auth disabled logs in on its own and says so instead of asking for credentials.
     socket.on('autoLogin', () => {
-      this.clearFallback();
+      this.clearTimers();
       this.setLoginState('logged_in');
     });
 
@@ -315,23 +332,50 @@ export class KumaClient {
       if (connection !== this.connectionId) return;
       if (result.kind === 'ok') {
         this.jwt = result.token;
+        this.failedLogins = 0;
         this.setLoginState('logged_in');
       } else if (result.kind === 'tokenRequired') {
+        // 2FA cannot be answered here, so the wait is the longest one: no point in hammering Kuma.
         this.setLoginState('twofa_required', 'twofa_required');
+        this.scheduleLoginRetry(connection, this.options.loginRetryMaxMs);
+      } else if (result.kind === 'rate_limited') {
+        this.setLoginState('login_rate_limited', 'login_rate_limited');
+        this.scheduleLoginRetry(connection, this.nextLoginRetryMs());
       } else {
         this.setLoginState('login_rejected', 'login_rejected');
+        this.scheduleLoginRetry(connection, this.nextLoginRetryMs());
       }
     } catch (error) {
       if (connection !== this.connectionId) return;
       const code = error instanceof KumaReadError ? error.code : 'login_error';
       this.setLoginState('login_error', code);
+      this.scheduleLoginRetry(connection, this.nextLoginRetryMs());
     }
+  }
+
+  /** Wait before the next attempt after a failure: base, 2x base, 4x base... capped at loginRetryMaxMs. */
+  private nextLoginRetryMs(): number {
+    this.failedLogins += 1;
+    const wait = this.options.loginRetryBaseMs * 2 ** (this.failedLogins - 1);
+    return Math.min(wait, this.options.loginRetryMaxMs);
+  }
+
+  /** Retries the login on the same connection after `delayMs`. Cancelled by disconnect, success or stop(). */
+  private scheduleLoginRetry(connection: number, delayMs: number): void {
+    this.clearRetry();
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      if (connection !== this.connectionId || !this.isConnected) return;
+      void this.authenticate();
+    }, delayMs);
   }
 
   private setLoginState(state: LoginState, error?: ConnectionErrorCode): void {
     this.currentLoginState = state;
-    if (state === 'logged_in') this.currentError = undefined;
-    else if (error) this.currentError = error;
+    if (state === 'logged_in') {
+      this.currentError = undefined;
+      this.clearRetry();
+    } else if (error) this.currentError = error;
     logger.info('kuma login state', { state, error });
   }
 
@@ -346,6 +390,17 @@ export class KumaClient {
   private clearFallback(): void {
     if (this.fallbackTimer) clearTimeout(this.fallbackTimer);
     this.fallbackTimer = undefined;
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+  }
+
+  /** Every pending login timer. Called whenever the connection changes or the client stops. */
+  private clearTimers(): void {
+    this.clearFallback();
+    this.clearRetry();
   }
 
   private countParseErrors(count: number, event: string): void {

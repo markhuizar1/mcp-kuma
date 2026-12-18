@@ -24,6 +24,8 @@ function makeClient(overrides: Partial<ConstructorParameters<typeof KumaClient>[
     reconnectMaxMs: 100,
     loginRequiredWaitMs: 200,
     ackTimeoutMs: 500,
+    loginRetryBaseMs: 50,
+    loginRetryMaxMs: 200,
     ...overrides,
   });
   return client;
@@ -75,17 +77,83 @@ describe('KumaClient login', () => {
     expect(logged).not.toContain(kuma.password);
   });
 
-  it('reports 2FA as unsupported and does not retry in a loop', async () => {
-    kuma.loginMode = 'twofa';
+  it('retries a rejected login by itself and gets in once Kuma accepts the password', async () => {
+    kuma.loginMode = 'reject';
     const c = makeClient();
+    c.start();
+    await waitFor(() => c.status().loginState === 'login_rejected', { description: 'login rejected' });
+    await waitFor(() => loginCount() >= 2, { description: 'second attempt' });
+
+    kuma.loginMode = 'ok';
+    await waitFor(() => c.loggedIn, { description: 'logged in on retry' });
+
+    expect(c.status().lastError).toBeUndefined();
+  });
+
+  it('waits longer after each failed login (base, then double)', async () => {
+    kuma.loginMode = 'reject';
+    const c = makeClient({ loginRetryBaseMs: 150, loginRetryMaxMs: 5_000 });
+    c.start();
+    await waitFor(() => loginCount() >= 2, { description: 'second attempt after the base wait' });
+
+    // The third attempt is due 300 ms after the second; 150 ms later it must not have happened yet.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(loginCount()).toBe(2);
+    await waitFor(() => loginCount() >= 3, { timeoutMs: 1_000, description: 'third attempt after the doubled wait' });
+  });
+
+  it('retries a login that times out without an answer', async () => {
+    kuma.silentLogin = true;
+    const c = makeClient({ ackTimeoutMs: 100 });
+    c.start();
+    await waitFor(() => c.status().lastError === 'read_timeout', { description: 'login timed out' });
+    expect(c.status().loginState).toBe('login_error');
+
+    kuma.silentLogin = false;
+    await waitFor(() => c.loggedIn, { description: 'logged in after the timed-out attempt' });
+    expect(loginCount()).toBeGreaterThanOrEqual(2);
+  });
+
+  it('classifies Kuma rate-limit refusals as login_rate_limited, keeps no message text and retries', async () => {
+    kuma.loginMode = 'ratelimit';
+    const c = makeClient();
+    c.start();
+    await waitFor(() => c.status().loginState === 'login_rate_limited', { description: 'rate limited' });
+
+    expect(c.status().lastError).toBe('login_rate_limited');
+    const logged = errorSpy.mock.calls.map((call) => String(call[0]) + JSON.stringify(call[1] ?? '')).join('\n');
+    expect(logged).not.toMatch(/too frequently/i);
+
+    kuma.loginMode = 'ok';
+    await waitFor(() => c.loggedIn, { description: 'logged in after the limit passes' });
+  });
+
+  it('stop() cancels a pending login retry', async () => {
+    kuma.loginMode = 'reject';
+    const c = makeClient({ loginRetryBaseMs: 100 });
+    c.start();
+    await waitFor(() => c.status().loginState === 'login_rejected', { description: 'login rejected' });
+
+    c.stop();
+    const attemptsAtStop = loginCount();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(loginCount()).toBe(attemptsAtStop);
+    expect(c.status().loginState).toBe('idle');
+  });
+
+  it('reports 2FA and retries only at the longest wait, never in a tight loop', async () => {
+    kuma.loginMode = 'twofa';
+    const c = makeClient({ loginRetryMaxMs: 300 });
     c.start();
 
     await waitFor(() => c.status().loginState === 'twofa_required', { description: '2FA required' });
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await new Promise((resolve) => setTimeout(resolve, 100));
 
     expect(c.loggedIn).toBe(false);
     expect(c.status().lastError).toBe('twofa_required');
     expect(loginCount()).toBe(1);
+    await waitFor(() => loginCount() >= 2, { timeoutMs: 1_000, description: 'retry at the longest wait' });
   });
 
   it('does not log the password or the JWT after a successful login', async () => {

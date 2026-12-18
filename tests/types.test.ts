@@ -129,11 +129,14 @@ describe('event payload parsers', () => {
   it('reads the login response in its three shapes', () => {
     expect(parseLoginResponse({ ok: true, token: 'jwt-value' })).toEqual({ kind: 'ok', token: 'jwt-value' });
     expect(parseLoginResponse({ tokenRequired: true })).toEqual({ kind: 'tokenRequired' });
-    expect(parseLoginResponse({ ok: false, msg: 'Incorrect username or password.' })).toEqual({
-      kind: 'rejected',
-      msg: 'Incorrect username or password.',
-    });
+    expect(parseLoginResponse({ ok: false, msg: 'Incorrect username or password.' })).toEqual({ kind: 'rejected' });
     expect(parseLoginResponse('raro')).toEqual({ kind: 'rejected' });
+  });
+
+  it('classifies Kuma rate-limit refusals whatever their case, and keeps no message text', () => {
+    expect(parseLoginResponse({ ok: false, msg: 'Too frequently, try again later.' })).toEqual({ kind: 'rate_limited' });
+    expect(parseLoginResponse({ ok: false, msg: 'TOO FREQUENTLY' })).toEqual({ kind: 'rate_limited' });
+    expect(parseLoginResponse({ ok: false, msg: 'Incorrect username or password.' })).toEqual({ kind: 'rejected' });
   });
 
   it('reads an uptime event tuple', () => {

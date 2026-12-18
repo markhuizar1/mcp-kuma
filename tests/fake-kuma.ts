@@ -21,7 +21,7 @@ export interface ReceivedEvent {
   args: unknown[];
 }
 
-export type FakeLoginMode = 'ok' | 'reject' | 'twofa';
+export type FakeLoginMode = 'ok' | 'reject' | 'twofa' | 'ratelimit';
 
 export type RawMonitor = { id: number; name: string; type: string; active: number | boolean; [key: string]: unknown };
 export type RawBeat = { status: number; time: string; important?: number | boolean; msg?: string; ping?: number; [key: string]: unknown };
@@ -36,8 +36,13 @@ export class FakeKuma {
   readonly received: ReceivedEvent[] = [];
   readonly username: string;
   readonly password: string;
-  /** How the login event answers. "reject" answers a wrong password, "twofa" asks for a 2FA code. */
+  /**
+   * How the login event answers. "reject" answers a wrong password, "twofa" asks for a 2FA code,
+   * "ratelimit" answers with the text of Kuma's login rate limiter.
+   */
   loginMode: FakeLoginMode = 'ok';
+  /** When true, the login event never calls back, so the client's ack timeout is what ends it. */
+  silentLogin = false;
   /** When true, the read queries answer {ok: false}. */
   failReads = false;
   /** When true, the read queries never call back, so the client's ack timeout is what ends them. */
@@ -160,11 +165,15 @@ export class FakeKuma {
     });
 
     socket.on('login', (data: unknown, callback: unknown) => {
-      if (typeof callback !== 'function') return;
+      if (typeof callback !== 'function' || this.silentLogin) return;
       const reply = callback as (response: unknown) => void;
       const credentials = (data ?? {}) as { username?: unknown; password?: unknown };
       if (this.loginMode === 'twofa') {
         reply({ tokenRequired: true });
+        return;
+      }
+      if (this.loginMode === 'ratelimit') {
+        reply({ ok: false, msg: 'Too frequently, try again later.' });
         return;
       }
       if (this.loginMode === 'reject' || credentials.username !== this.username || credentials.password !== this.password) {
