@@ -1,0 +1,10 @@
+# Keep secrets, local state and dev-only files out of the build context.
+.env
+.env.*
+.git
+.github
+node_modules
+dist
+tests
+docs
+*.log
