@@ -159,3 +159,21 @@ export function parseAvgPingEvent(args: unknown[]): { monitorId: number; avgPing
   const [monitorId, avgPing] = result.data;
   return { monitorId, avgPing };
 }
+
+/** Callback reply of loginByToken and of the read queries: {ok, msg?, data?}. */
+export function parseAck(raw: unknown): { ok: boolean; msg?: string; data?: unknown } {
+  if (raw === null || typeof raw !== 'object') return { ok: false };
+  const value = raw as Record<string, unknown>;
+  return {
+    ok: value.ok === true,
+    msg: typeof value.msg === 'string' ? value.msg : undefined,
+    data: value.data,
+  };
+}
+
+/** Reply of getMonitorBeats and monitorImportantHeartbeatListPaged: {ok, data: Heartbeat[]}. */
+export function parseBeatsAck(raw: unknown, monitorId: number): { ok: true; beats: Heartbeat[]; skipped: number } | { ok: false; msg?: string } {
+  const ack = parseAck(raw);
+  if (!ack.ok || !Array.isArray(ack.data)) return { ok: false, msg: ack.msg };
+  return { ok: true, ...parseHeartbeats(ack.data, monitorId) };
+}

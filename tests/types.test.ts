@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  parseAck,
   parseAvgPingEvent,
+  parseBeatsAck,
   parseHeartbeat,
   parseHeartbeats,
   parseLoginResponse,
@@ -144,5 +146,27 @@ describe('event payload parsers', () => {
     expect(parseAvgPingEvent([3, 42.5])).toEqual({ monitorId: 3, avgPing: 42.5 });
     expect(parseAvgPingEvent([3, null])).toEqual({ monitorId: 3, avgPing: null });
     expect(parseAvgPingEvent(['x', 1])).toBeNull();
+  });
+});
+
+describe('acknowledgement parsers', () => {
+  it('reads an ok or failed callback reply', () => {
+    expect(parseAck({ ok: true })).toEqual({ ok: true, msg: undefined, data: undefined });
+    expect(parseAck({ ok: false, msg: 'Invalid token.' })).toEqual({ ok: false, msg: 'Invalid token.', data: undefined });
+    expect(parseAck(undefined)).toEqual({ ok: false });
+  });
+
+  it('reads a beats reply with its heartbeats and uses the requested monitor id', () => {
+    const reply = parseBeatsAck(
+      { ok: true, data: [{ status: 1, time: '2026-12-18 17:00:00', important: 0 }] },
+      12,
+    );
+
+    expect(reply).toEqual({
+      ok: true,
+      beats: [{ monitorId: 12, status: 1, time: '2026-12-18 17:00:00', msg: undefined, ping: undefined, important: false }],
+      skipped: 0,
+    });
+    expect(parseBeatsAck({ ok: false, msg: 'nope' }, 12)).toEqual({ ok: false, msg: 'nope' });
   });
 });
