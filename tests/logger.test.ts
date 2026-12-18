@@ -13,7 +13,7 @@ async function loadLogger(level: string | undefined): Promise<LoggerModule> {
 }
 
 function captured(spy: ReturnType<typeof vi.spyOn>): string {
-  return spy.mock.calls.map((args) => args.join(' ')).join('\n');
+  return spy.mock.calls.map((args: unknown[]) => args.join(' ')).join('\n');
 }
 
 describe('logger redaction', () => {

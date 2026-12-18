@@ -10,7 +10,7 @@ function panel(): MemorySource {
     [
       monitor(1, 'Web'),
       monitor(2, 'Correo SMTP', { type: 'port', hostname: 'mail.example.com', port: 587, parent: 20 }),
-      monitor(3, 'Correo IMAP', { type: 'port', hostname: 'mail.example.com', port: 993, parent: 20, uptime24h: undefined }),
+      monitor(3, 'Correo IMAP', { type: 'port', hostname: 'mail.example.com', port: 993, parent: 20 }),
       monitor(4, 'Pausado', { active: false }),
       monitor(20, 'Infra', { type: 'group', pathName: 'Infra' }),
     ],

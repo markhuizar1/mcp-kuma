@@ -73,7 +73,7 @@ describe('KumaClient login', () => {
 
     expect(c.loggedIn).toBe(false);
     expect(c.status().lastError).toBe('login_rejected');
-    const logged = errorSpy.mock.calls.map((call) => String(call[0])).join('\n');
+    const logged = errorSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
     expect(logged).not.toContain(kuma.password);
   });
 
@@ -121,7 +121,7 @@ describe('KumaClient login', () => {
     await waitFor(() => c.status().loginState === 'login_rate_limited', { description: 'rate limited' });
 
     expect(c.status().lastError).toBe('login_rate_limited');
-    const logged = errorSpy.mock.calls.map((call) => String(call[0]) + JSON.stringify(call[1] ?? '')).join('\n');
+    const logged = errorSpy.mock.calls.map((call: unknown[]) => String(call[0]) + JSON.stringify(call[1] ?? '')).join('\n');
     expect(logged).not.toMatch(/too frequently/i);
 
     kuma.loginMode = 'ok';
@@ -161,7 +161,7 @@ describe('KumaClient login', () => {
     c.start();
     await waitFor(() => c.loggedIn, { description: 'logged in' });
 
-    const logged = errorSpy.mock.calls.map((call) => String(call[0]) + JSON.stringify(call[1] ?? '')).join('\n');
+    const logged = errorSpy.mock.calls.map((call: unknown[]) => String(call[0]) + JSON.stringify(call[1] ?? '')).join('\n');
     expect(logged).not.toContain(kuma.password);
     expect(logged).not.toContain('jwt-');
   });

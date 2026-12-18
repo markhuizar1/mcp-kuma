@@ -15,7 +15,7 @@
     "start:http": "MCP_MODE=http node dist/index.js",
     "dev": "tsx src/index.ts",
     "dev:http": "MCP_MODE=http tsx src/index.ts",
-    "lint": "tsc --noEmit",
+    "lint": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "clean": "rm -rf dist",
