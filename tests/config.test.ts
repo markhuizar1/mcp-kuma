@@ -65,10 +65,39 @@ describe('loadConfig missing values', () => {
   });
 
   it('returns AUTH_TOKEN in http mode when it is set', () => {
-    const config = loadConfig({ ...BASE_ENV, MCP_MODE: 'http', AUTH_TOKEN: 'a-long-random-token' });
+    const config = loadConfig({ ...BASE_ENV, MCP_MODE: 'http', AUTH_TOKEN: 'a-long-random-token-0123456789abcdef' });
 
     expect(config.server.mode).toBe('http');
-    expect(config.server.authToken).toBe('a-long-random-token');
+    expect(config.server.authToken).toBe('a-long-random-token-0123456789abcdef');
+  });
+
+  it('accepts an AUTH_TOKEN of exactly 32 characters in http mode', () => {
+    const token = '0123456789abcdef0123456789abcdef';
+    const config = loadConfig({ ...BASE_ENV, MCP_MODE: 'http', AUTH_TOKEN: token });
+
+    expect(config.server.authToken).toBe(token);
+  });
+
+  it('rejects an AUTH_TOKEN of 31 characters in http mode, with a fixed message that never echoes it', () => {
+    const token = '0123456789abcdef0123456789abcde';
+    expect(token).toHaveLength(31);
+
+    expect(() => loadConfig({ ...BASE_ENV, MCP_MODE: 'http', AUTH_TOKEN: token })).toThrow(
+      'AUTH_TOKEN must be at least 32 characters',
+    );
+    try {
+      loadConfig({ ...BASE_ENV, MCP_MODE: 'http', AUTH_TOKEN: token });
+      expect.fail('loadConfig should have thrown');
+    } catch (error) {
+      expect((error as Error).message).not.toContain(token);
+    }
+  });
+
+  it('does not require a minimum AUTH_TOKEN length in stdio mode', () => {
+    const config = loadConfig({ ...BASE_ENV, MCP_MODE: 'stdio', AUTH_TOKEN: 'short' });
+
+    expect(config.server.mode).toBe('stdio');
+    expect(config.server.authToken).toBe('short');
   });
 });
 

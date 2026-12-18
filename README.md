@@ -64,11 +64,11 @@ Todas las herramientas son de solo lectura (`readOnlyHint: true`).
 | `KUMA_PASSWORD` | Sí | — | Contraseña de Kuma. En producción, en un Secret. Nunca en el repositorio. |
 | `KUMA_STALE_SECONDS` | No | `300` | Segundos sin datos a partir de los cuales el dato se marca como desactualizado. |
 | `MCP_MODE` | No | `stdio` | `stdio` o `http`. |
-| `AUTH_TOKEN` | Sí en `http` | — | Token Bearer que debe mandar el cliente a `/mcp`. |
+| `AUTH_TOKEN` | Sí en `http` | — | Token Bearer que debe mandar el cliente a `/mcp`. Mínimo 32 caracteres (en `http`; si es más corto, el proceso no arranca). Generarlo con `openssl rand -hex 32`. |
 | `PORT` | No | `3000` | Puerto HTTP (solo modo `http`). |
 | `MCP_HTTP_HOST` | No | `0.0.0.0` | Dirección de escucha HTTP. |
 | `MCP_MAX_SESSIONS` | No | `25` | Sesiones MCP simultáneas. Por encima responde 503. |
-| `MCP_AUTH_FAIL_LIMIT` | No | `20` | Intentos de autenticación fallidos por IP y minuto antes de responder 429. `0` lo apaga. |
+| `MCP_AUTH_FAIL_LIMIT` | No | `20` | Intentos de autenticación fallidos por IP y minuto antes de responder 429. `0` lo apaga. Cuenta por la IP que ve el pod; detrás de un proxy (Traefik) es la IP del proxy, ver la sección de seguridad. |
 | `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn` o `error`. Un valor desconocido equivale a `info`. |
 
 Las variables pueden venir de un archivo `.env` en el directorio de trabajo (ver `.env.example`).
@@ -124,6 +124,7 @@ La dirección aplica cuando el MCP esté desplegado en el clúster.
 ## Seguridad
 
 - El token Bearer se compara en tiempo constante (SHA-256 y `crypto.timingSafeEqual`). Los intentos fallidos se limitan por IP.
+- `MCP_AUTH_FAIL_LIMIT` cuenta por la IP que ve el pod. Detrás de Traefik, esa IP es la del proxy para todos los clientes, así que un atacante que falle la autenticación podría bloquear también a Claude. En el clúster se pone `MCP_AUTH_FAIL_LIMIT=0` y la protección la dan la lista de IPs de Anthropic y el límite por token en Traefik (igual que en mcp-chatwoot).
 - Las sesiones MCP tienen ID generado por el servidor. Un ID desconocido responde 404.
 - Los logs no incluyen contraseñas, tokens de sesión de Kuma, `AUTH_TOKEN` ni la query string de las peticiones.
 - Las respuestas de error no muestran pilas de llamadas.

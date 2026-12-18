@@ -29,6 +29,9 @@ export interface AppConfig {
   server: ServerConfig;
 }
 
+/** Minimum length of AUTH_TOKEN in http mode. `openssl rand -hex 32` produces 64 characters. */
+export const MIN_AUTH_TOKEN_LENGTH = 32;
+
 type Env = Record<string, string | undefined>;
 
 function isHttpUrl(value: string): boolean {
@@ -69,11 +72,19 @@ const EnvSchema = z
     MCP_AUTH_FAIL_LIMIT: integerVar('must be an integer of 0 or more', 0, 1_000_000, 20),
   })
   .superRefine((env, ctx) => {
-    if (env.MCP_MODE === 'http' && !env.AUTH_TOKEN) {
+    if (env.MCP_MODE !== 'http') return;
+    if (!env.AUTH_TOKEN) {
       ctx.addIssue({
         code: 'custom',
         path: ['AUTH_TOKEN'],
         message: 'is required when MCP_MODE=http',
+      });
+    } else if (Array.from(env.AUTH_TOKEN).length < MIN_AUTH_TOKEN_LENGTH) {
+      // The length is checked, never echoed: the message is fixed, like every other configuration message.
+      ctx.addIssue({
+        code: 'custom',
+        path: ['AUTH_TOKEN'],
+        message: `must be at least ${MIN_AUTH_TOKEN_LENGTH} characters`,
       });
     }
   });

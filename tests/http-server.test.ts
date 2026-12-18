@@ -5,7 +5,7 @@ import { startHttpServer, type RunningHttpServer } from '../src/http-server.js';
 import { TOOL_NAMES } from '../src/tools/definitions.js';
 import { MemorySource } from './tool-source.js';
 
-const AUTH = 'http-test-token-7f3a';
+const AUTH = 'http-test-token-7f3a-9c2e4b1d6a8f0e5c';
 const MCP_HEADERS = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
 const INITIALIZE = JSON.stringify({
   jsonrpc: '2.0',
