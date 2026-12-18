@@ -4,13 +4,49 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 /**
- * Static guard: the only place in src/ that may call Socket.IO's emit is the body of emitRead in
- * src/kuma/client.ts. Anything else that emits, in any file, fails this test and must go through review.
+ * Static guard over src/. The only code allowed to talk to Socket.IO's write path is the body of
+ * emitRead in src/kuma/client.ts, and the only file allowed to open a socket is that same client.
+ * Anything else that matches a rule below fails this test and must go through review.
  */
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
-const CLIENT = resolve(SRC, 'kuma', 'client.ts');
-const EMIT_CALL = /\.emit(?:WithAck)?\s*\(/g;
+const CLIENT_REL = 'kuma/client.ts';
+
+type Placement =
+  /** Only inside the emitRead method of the client. */
+  | 'emitRead'
+  /** Anywhere in the client module (the connection setup lives there). */
+  | 'client'
+  /** Not allowed anywhere in src/. */
+  | 'nowhere';
+
+interface Rule {
+  name: string;
+  pattern: RegExp;
+  placement: Placement;
+}
+
+const RULES: Rule[] = [
+  { name: 'emit', pattern: /\.emit(?:WithAck)?\s*\(/, placement: 'emitRead' },
+  { name: 'timeout', pattern: /\.timeout\s*\(/, placement: 'emitRead' },
+  { name: 'send', pattern: /\.send\s*\(/, placement: 'nowhere' },
+  { name: 'volatile', pattern: /\.volatile\b/, placement: 'nowhere' },
+  { name: 'compress', pattern: /\.compress\s*\(/, placement: 'nowhere' },
+  { name: 'io', pattern: /(?<![\w.$])io\s*\(/, placement: 'client' },
+  { name: 'socket.io-client', pattern: /socket\.io-client/, placement: 'client' },
+];
+
+interface Range {
+  start: number;
+  end: number;
+}
+
+interface Finding {
+  file: string;
+  line: number;
+  rule: string;
+  allowed: boolean;
+}
 
 function listSourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((entry) => {
@@ -20,19 +56,8 @@ function listSourceFiles(dir: string): string[] {
   });
 }
 
-/** Line numbers (1-based) of every emit call in a file. */
-function emitLines(text: string): number[] {
-  const lines = text.split(/\r?\n/);
-  const found: number[] = [];
-  lines.forEach((line, index) => {
-    EMIT_CALL.lastIndex = 0;
-    if (EMIT_CALL.test(line)) found.push(index + 1);
-  });
-  return found;
-}
-
-/** Line range of the emitRead method: from its declaration to the first line that closes it (two-space indent). */
-function emitReadRange(text: string): { start: number; end: number } {
+/** Line range (1-based, inclusive) of the emitRead method: from its declaration to the line closing it. */
+function emitReadRange(text: string): Range {
   const lines = text.split(/\r?\n/);
   const start = lines.findIndex((line) => /^ {2}emitRead\(/.test(line));
   if (start < 0) throw new Error('emitRead not found in client.ts');
@@ -40,28 +65,86 @@ function emitReadRange(text: string): { start: number; end: number } {
   return { start: start + 1, end: close + 1 };
 }
 
+/** Every rule hit in one file, marked allowed or not according to where it sits. */
+function findingsIn(file: string, text: string, emitRead: Range | null): Finding[] {
+  const lines = text.split(/\r?\n/);
+  const findings: Finding[] = [];
+  for (const rule of RULES) {
+    lines.forEach((line, index) => {
+      if (!rule.pattern.test(line)) return;
+      const lineNo = index + 1;
+      const inClient = file === CLIENT_REL;
+      const inEmitRead = inClient && emitRead !== null && lineNo >= emitRead.start && lineNo <= emitRead.end;
+      const allowed =
+        rule.placement === 'emitRead' ? inEmitRead : rule.placement === 'client' ? inClient : false;
+      findings.push({ file, line: lineNo, rule: rule.name, allowed });
+    });
+  }
+  return findings;
+}
+
+function violationsIn(file: string, text: string, emitRead: Range | null = null): string[] {
+  return findingsIn(file, text, emitRead)
+    .filter((finding) => !finding.allowed)
+    .map((finding) => finding.rule);
+}
+
+function srcFindings(): Finding[] {
+  const clientText = readFileSync(resolve(SRC, CLIENT_REL), 'utf8');
+  const range = emitReadRange(clientText);
+  return listSourceFiles(SRC).flatMap((path) => {
+    const rel = relative(SRC, path).split('\\').join('/');
+    return findingsIn(rel, readFileSync(path, 'utf8'), range);
+  });
+}
+
 describe('read-only static guard', () => {
-  it('has exactly one emit call in src/, inside emitRead of client.ts', () => {
-    const files = listSourceFiles(SRC);
-    const occurrences: { file: string; line: number }[] = [];
-    for (const file of files) {
-      for (const line of emitLines(readFileSync(file, 'utf8'))) {
-        occurrences.push({ file: relative(SRC, file), line });
-      }
-    }
+  it('src/ has exactly one emit call, inside emitRead of client.ts', () => {
+    const emits = srcFindings().filter((finding) => finding.rule === 'emit');
 
-    expect(occurrences).toHaveLength(1);
-    expect(occurrences[0].file).toBe(relative(SRC, CLIENT));
-
-    const range = emitReadRange(readFileSync(CLIENT, 'utf8'));
-    expect(occurrences[0].line).toBeGreaterThanOrEqual(range.start);
-    expect(occurrences[0].line).toBeLessThanOrEqual(range.end);
+    expect(emits).toHaveLength(1);
+    expect(emits[0].file).toBe(CLIENT_REL);
+    expect(emits[0].allowed).toBe(true);
   });
 
-  it('detects an emit added outside emitRead (the guard itself works)', () => {
-    const planted = "export function leak(socket: { emit(e: string): void }) {\n  socket.emit('pauseMonitor');\n}\n";
-    expect(emitLines(planted)).toEqual([2]);
-    const withAck = 'await socket.emitWithAck("deleteMonitor", 1);';
-    expect(emitLines(withAck)).toEqual([1]);
+  it('src/ has no send, volatile or compress calls, and no socket call outside the emitRead and client placements', () => {
+    const violations = srcFindings()
+      .filter((finding) => !finding.allowed)
+      .map((finding) => `${finding.file}:${finding.line} ${finding.rule}`);
+
+    expect(violations).toEqual([]);
+  });
+
+  it('src/ opens Socket.IO connections and imports socket.io-client only in client.ts', () => {
+    const outsideClient = srcFindings().filter(
+      (finding) => (finding.rule === 'io' || finding.rule === 'socket.io-client') && finding.file !== CLIENT_REL,
+    );
+
+    expect(outsideClient).toEqual([]);
+  });
+
+  it('flags a timeout call outside emitRead, even inside client.ts', () => {
+    const text = 'export class X {\n  fire() {\n    socket.timeout(500).emit("pauseMonitor", 1);\n  }\n}\n';
+    expect(violationsIn(CLIENT_REL, text, { start: 10, end: 20 })).toEqual(['emit', 'timeout']);
+  });
+
+  it('allows the emitRead line itself', () => {
+    const text = '  emitRead(event) {\n    socket.timeout(10).emit(event, cb);\n  }\n';
+    expect(violationsIn(CLIENT_REL, text, { start: 1, end: 3 })).toEqual([]);
+  });
+
+  it('detects planted writes outside emitRead (the guard itself works)', () => {
+    expect(violationsIn('tools/leak.ts', "socket.emit('pauseMonitor');")).toEqual(['emit']);
+    expect(violationsIn('tools/leak.ts', 'await socket.emitWithAck("deleteMonitor", 1);')).toEqual(['emit']);
+    expect(violationsIn('tools/leak.ts', "socket.send('editMonitor', {});")).toEqual(['send']);
+    expect(violationsIn('tools/leak.ts', "socket.volatile.emit('add', {});")).toEqual(['emit', 'volatile']);
+    expect(violationsIn('tools/leak.ts', "socket.compress(false).emit('x');")).toEqual(['emit', 'compress']);
+  });
+
+  it('detects a Socket.IO client created or imported outside client.ts', () => {
+    expect(violationsIn('tools/leak.ts', "import { io } from 'socket.io-client';\nconst s = io(url);")).toEqual([
+      'io',
+      'socket.io-client',
+    ]);
   });
 });
